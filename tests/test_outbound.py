@@ -52,9 +52,9 @@ class PrepareOutboundTests(unittest.TestCase):
         self.assertEqual(str(msg["Message-ID"]), self.out.message_id)
         self.assertIsNotNone(msg["Date"])
 
-    def test_existing_message_id_is_kept_and_can_be_forced(self):
+    def test_gmail_message_id_is_replaced_and_can_be_forced(self):
         with_id = b"Message-ID: <abc@mail.gmail.com>\r\n" + DRAFT
-        self.assertEqual(prepare_outbound(with_id, "a@tecgihan.co.jp").message_id, "<abc@mail.gmail.com>")
+        self.assertTrue(prepare_outbound(with_id, "a@tecgihan.co.jp").message_id.endswith("@tecgihan.co.jp>"))
         forced = prepare_outbound(DRAFT, "a@tecgihan.co.jp", message_id="<fixed@tecgihan.co.jp>")
         self.assertEqual(forced.message_id, "<fixed@tecgihan.co.jp>")
 

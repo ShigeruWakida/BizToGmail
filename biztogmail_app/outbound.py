@@ -35,10 +35,8 @@ def prepare_outbound(raw_draft: bytes, account_email: str, *, message_id: str | 
 
     _rewrite_from(msg, account_email)
 
-    if message_id:
-        _replace(msg, "Message-ID", message_id)
-    elif not msg["Message-ID"]:
-        msg["Message-ID"] = make_msgid(domain=account_email.rpartition("@")[2])
+    # Gmail の下書きは @mail.gmail.com の Message-ID を持つことがあるので、常に会社ドメインで振り直す。
+    _replace(msg, "Message-ID", message_id or make_msgid(domain=account_email.rpartition("@")[2]))
     if not msg["Date"]:
         msg["Date"] = formatdate(localtime=True)
 

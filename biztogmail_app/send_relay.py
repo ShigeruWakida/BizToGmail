@@ -184,7 +184,7 @@ class SendRelay:
 
     def _notify(self, gmail, user: str, subject: str, account_email: str, kind: str, *, detail: str = ""):
         titles = {
-            rs.FAILED: ("送信失敗", "送信されませんでした。下書きを修正して、ラベルを付け直してください。"),
+            rs.FAILED: ("送信失敗", "送信されませんでした。下書きを開いて修正・保存すると、もう一度送信されます（ラベルは付けたままで構いません）。"),
             rs.AMBIGUOUS: ("送信結果不明", "相手に届いたか確認してください。自動では再送しません。"),
             "partial": ("一部の宛先に送れませんでした", "他の宛先には送信済みです。拒否された宛先を確認してください。"),
         }
