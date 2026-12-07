@@ -9,7 +9,8 @@ from typing import Any, Callable
 from .logging_utils import RunLogger
 
 RECONCILE_INTERVAL_SECONDS = 5 * 60
-IDLE_CHECK_TIMEOUT_SECONDS = 30
+# worker の停止待ち (30 秒) に収まるよう短めにする。
+IDLE_CHECK_TIMEOUT_SECONDS = 10
 # RFC 2177: サーバーは 29 分で IDLE を切ることがあるので、その前に張り直す。
 IDLE_REISSUE_SECONDS = 25 * 60
 BACKOFF_INITIAL_SECONDS = 30
