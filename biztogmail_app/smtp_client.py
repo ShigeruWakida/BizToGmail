@@ -5,6 +5,9 @@ from email.parser import BytesParser
 from email.policy import SMTP
 
 
+SMTP_TIMEOUT_SECONDS = 60
+
+
 def send_raw_via_smtp(
     *,
     smtp_host: str,
@@ -19,13 +22,13 @@ def send_raw_via_smtp(
     envelope_from = username or parsed.get("From") or destination_email
 
     if use_ssl:
-        with smtplib.SMTP_SSL(smtp_host, smtp_port) as server:
+        with smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=SMTP_TIMEOUT_SECONDS) as server:
             if username and password:
                 server.login(username, password)
             server.sendmail(envelope_from, [destination_email], raw_bytes)
         return
 
-    with smtplib.SMTP(smtp_host, smtp_port) as server:
+    with smtplib.SMTP(smtp_host, smtp_port, timeout=SMTP_TIMEOUT_SECONDS) as server:
         server.ehlo()
         try:
             server.starttls()
@@ -58,7 +61,7 @@ def send_message_via_smtp(
     （呼び出し側が「届いていない」と「分からない」を区別するため）。
     """
     try:
-        server = smtplib.SMTP_SSL(smtp_host, smtp_port) if use_ssl else smtplib.SMTP(smtp_host, smtp_port)
+        server = smtplib.SMTP_SSL(smtp_host, smtp_port, timeout=SMTP_TIMEOUT_SECONDS) if use_ssl else smtplib.SMTP(smtp_host, smtp_port, timeout=SMTP_TIMEOUT_SECONDS)
         try:
             if not use_ssl:
                 server.ehlo()
