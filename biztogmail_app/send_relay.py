@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import smtplib
 import threading
+import time
 from email.message import EmailMessage
 from email.parser import BytesParser
 from email.policy import default as default_policy
@@ -18,6 +19,7 @@ from .smtp_client import SmtpPreSendError, send_message_via_smtp
 
 POLL_INTERVAL_SECONDS = 15
 MAX_ATTEMPTS = 5
+SETTLE_SECONDS = 60
 
 SmtpSend = Callable[[dict, Outbound], dict]
 GmailFactory = Callable[[str], GmailClient]
@@ -50,10 +52,12 @@ def classify_send_error(exc: Exception) -> str:
 
 
 class SendRelay:
-    def __init__(self, *, logger: RunLogger, gmail_factory: GmailFactory | None = None, smtp_send: SmtpSend | None = None):
+    def __init__(self, *, logger: RunLogger, gmail_factory: GmailFactory | None = None, smtp_send: SmtpSend | None = None,
+                 clock: Callable[[], float] = time.time):
         self.logger = logger
         self.gmail_factory = gmail_factory or GmailClient
         self.smtp_send = smtp_send or send_via_account_smtp
+        self._clock = clock
         self._label_ids: dict[tuple[str, str], str] = {}
 
     def recover_after_crash(self):
@@ -110,22 +114,28 @@ class SendRelay:
             self._send_draft(con, gmail, user, account, label_id, ref)
 
     def _send_draft(self, con, gmail, user: str, account: dict, label_id: str, ref):
-        if not rs.claim(con, draft_message_id=ref.message_id, draft_id=ref.draft_id, gmail_user=user, account_id=account["id"]):
-            return
         mid = ref.message_id
-        subject = "(件名なし)"
+        # 取得・確認は claim の前に済ませる。編集途中の版や、消費済みの下書きの別版で行を作らない。
         try:
             draft = gmail.get_draft(ref.draft_id)
-            subject = _subject(draft.raw)
-            # drafts.list の q が緩くても別アカウントのラベルの下書きを送らないよう、実際のラベルで確かめる。
-            if label_id not in draft.label_ids or draft.message_id != mid:
-                # 取得の間に編集された。この版は送らず、次の版を次回の poll で扱う。
-                rs.transition(con, mid, rs.SENDING, rs.RETRY)
-                return
-            outbound = prepare_outbound(draft.raw, account["email"])
         except GmailApiError as e:
-            rs.transition(con, mid, rs.SENDING, rs.RETRY, error=str(e))
+            if e.status == 404:  # list と get の間に消えた
+                return
             raise
+        # drafts.list の q が緩くても別アカウントのラベルの下書きを送らないよう、実際のラベルで確かめる。
+        if label_id not in draft.label_ids or draft.message_id != mid:
+            return
+        # 保存のたびに版 (message id) が変わる。直近に保存された版は編集中かもしれないので、落ち着くまで待つ。
+        if self._clock() * 1000 - draft.internal_date < SETTLE_SECONDS * 1000:
+            return
+        # 下書きは編集しても draft_id が同じ。どれか 1 版でも送信に進んでいたら、他の版は送らない。
+        if rs.draft_consumed(con, ref.draft_id):
+            return
+        if not rs.claim(con, draft_message_id=mid, draft_id=ref.draft_id, gmail_user=user, account_id=account["id"]):
+            return
+        subject = _subject(draft.raw)
+        try:
+            outbound = prepare_outbound(draft.raw, account["email"])
         except Exception as e:
             self._fail(con, gmail, mid, user, subject, account, rs.FAILED, str(e))
             return
@@ -160,9 +170,20 @@ class SendRelay:
                     draft = gmail.get_draft(row["draft_id"])
                 except GmailApiError as e:
                     if e.status == 404:  # 下書きが既に無い (ユーザーが消した)
-                        rs.transition(con, mid, rs.SENT, rs.FILED, error="下書きが見つからず、送信済みコピーは作成していません")
+                        if row["gmail_sent_id"]:
+                            note = "下書きは既に削除されています (送信済みコピーは作成済み)"
+                        else:
+                            note = "下書きが見つからず、送信済みコピーは作成していません"
+                        rs.transition(con, mid, rs.SENT, rs.FILED, error=note)
                         return
                     raise
+                if draft.message_id != mid:
+                    # 送信後に編集された。今の下書きは送った内容と違うので、Sent に入れず、消さない。
+                    note = "送信後に下書きが編集されたため、送信済みコピーは作成していません (編集後の下書きは残しています)"
+                    if row["gmail_sent_id"]:
+                        note = "送信済みコピーは作成済みです。送信後に下書きが編集されたため、下書きは残しています"
+                    rs.transition(con, mid, rs.SENT, rs.FILED, error=note)
+                    return
             if not row["gmail_sent_id"]:
                 outbound = prepare_outbound(draft.raw, account["email"], message_id=row["message_id_header"])
                 sent_id = gmail.insert_message(outbound.sent_copy_bytes, ["SENT"], draft.thread_id or None)
@@ -185,7 +206,7 @@ class SendRelay:
     def _notify(self, gmail, user: str, subject: str, account_email: str, kind: str, *, detail: str = ""):
         titles = {
             rs.FAILED: ("送信失敗", "送信されませんでした。下書きを開いて修正・保存すると、もう一度送信されます（ラベルは付けたままで構いません）。"),
-            rs.AMBIGUOUS: ("送信結果不明", "相手に届いたか確認してください。自動では再送しません。"),
+            rs.AMBIGUOUS: ("送信結果不明", "相手に届いたか確認してください。この下書きは再送しません。再送が必要な場合は、本文をコピーして新しい下書きを作成してください。"),
             "partial": ("一部の宛先に送れませんでした", "他の宛先には送信済みです。拒否された宛先を確認してください。"),
         }
         title, advice = titles[kind]

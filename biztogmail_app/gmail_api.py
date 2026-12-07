@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import time
 from dataclasses import dataclass
 
 from google.auth.exceptions import GoogleAuthError
@@ -35,6 +36,7 @@ class DraftContent:
     thread_id: str
     label_ids: tuple[str, ...]
     raw: bytes
+    internal_date: int = 0  # ms。最後に保存された時刻
 
 
 class GmailClient:
@@ -100,6 +102,7 @@ class GmailClient:
             thread_id=message.get("threadId", ""),
             label_ids=tuple(message.get("labelIds", [])),
             raw=_b64decode(message["raw"]),
+            internal_date=int(message.get("internalDate") or time.time() * 1000),
         )
 
     def get_draft_raw(self, draft_id: str) -> bytes:

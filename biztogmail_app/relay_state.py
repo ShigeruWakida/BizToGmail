@@ -101,6 +101,21 @@ def claim(con: Connection, *, draft_message_id: str, draft_id: str, gmail_user: 
     return bool(resumed)
 
 
+def draft_consumed(con: Connection, draft_id: str) -> bool:
+    """この draft_id のどの版かが送信に進んだか。進んでいたら別の版も送らない。
+
+    failed (確実に未送信) と retry だけの下書きは送ってよい。
+    """
+    row = con.execute(
+        text(
+            "SELECT 1 FROM outbound_drafts WHERE draft_id = :draft_id "
+            "AND state IN ('sending', 'sent', 'filed', 'ambiguous') LIMIT 1"
+        ),
+        {"draft_id": draft_id},
+    ).first()
+    return row is not None
+
+
 def transition(con: Connection, draft_message_id: str, from_state: str, to_state: str, **fields):
     if to_state not in ALLOWED_TRANSITIONS.get(from_state, frozenset()):
         raise IllegalTransitionError(f"{from_state} -> {to_state} は許可されていません")
