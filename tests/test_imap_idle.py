@@ -27,7 +27,12 @@ class FakeClient:
     def select_folder(self, folder):
         self.world.folders.append(folder)
 
+    def has_capability(self, name):
+        return self.world.idle_capable or name != "IDLE"
+
     def idle(self):
+        if self.world.idle_error:
+            raise self.world.idle_error
         self.idling = True
 
     def idle_check(self, timeout=None):
@@ -56,6 +61,9 @@ class FakeWorld:
         self.exists = threading.Event()
         self.drop = threading.Event()
         self.login_error = None
+        self.idle_error = None
+        self.idle_capable = True
+        self.connect_times = []
         self.folders = []
         self.connects = 0
         self.forwards = []
@@ -65,6 +73,7 @@ class FakeWorld:
     def connect(self, host, port, ssl):
         with self._lock:
             self.connects += 1
+            self.connect_times.append(time.monotonic())
         return FakeClient(self)
 
     def run_account_now(self, account_id, logger=None):
@@ -172,6 +181,39 @@ class ImapIdleTest(unittest.TestCase):
             world.login_error = None
             self.assertTrue(wait_until(lambda: world.forwards == [1]))
             self.assertTrue(sup.thread.is_alive())
+
+    def test_backoff_is_not_reset_by_login_when_idle_keeps_failing(self):
+        world = FakeWorld([imap_account()])
+        world.idle_error = OSError("idle broke")
+        with Supervisor(world, backoff_initial=0.05, backoff_max=5):
+            self.assertTrue(wait_until(lambda: world.connects >= 4))
+        gaps = [b - a for a, b in zip(world.connect_times, world.connect_times[1:])]
+        self.assertGreaterEqual(gaps[2], 0.15)
+
+    def test_backoff_resets_after_a_working_idle(self):
+        world = FakeWorld([imap_account()])
+        with Supervisor(world, backoff_initial=0.05, backoff_max=5):
+            self.assertTrue(wait_until(lambda: len(world.forwards) == 1))
+            world.login_error = "down"
+            world.drop.set()
+            self.assertTrue(wait_until(lambda: world.connects >= 4))
+            world.login_error = None
+            self.assertTrue(wait_until(lambda: len(world.forwards) >= 2, timeout=5))
+
+    def test_server_without_idle_is_not_reconnected(self):
+        from imapclient.exceptions import CapabilityError
+
+        for setup in ("raises", "no_capability"):
+            world = FakeWorld([imap_account()])
+            if setup == "raises":
+                world.idle_error = CapabilityError("IDLE not supported")
+            else:
+                world.idle_capable = False
+            with Supervisor(world) as sup:
+                self.assertTrue(wait_until(lambda: world.connects == 1))
+                time.sleep(0.4)
+            self.assertEqual(world.connects, 1)
+            self.assertEqual(sum("does not support IDLE" in line for line in sup.logger.lines), 1)
 
     def test_locked_account_is_not_an_error_and_loop_continues(self):
         world = FakeWorld([imap_account()])

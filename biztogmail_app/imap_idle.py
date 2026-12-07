@@ -137,19 +137,23 @@ class DoorbellThread:
                 self._log(f"forward failed error={e}", error=True)
 
     def _run(self):
-        backoff = self._deps.backoff_initial
+        self._backoff = self._deps.backoff_initial
         while not self._stop.is_set():
             client = None
             try:
                 client = self._connect()
-                backoff = self._deps.backoff_initial
                 self._idle_loop(client)
-            except Exception as e:
-                self._log(f"connection failed error={e!r}; retry in {backoff:.0f}s", error=True)
+            except _IdleUnsupported:
                 self._safe_close(client)
-                if self._stop.wait(backoff):
+                self._log("server does not support IDLE; relying on the periodic sweep")
+                self._stop.wait()
+                return
+            except Exception as e:
+                self._log(f"connection failed error={e!r}; retry in {self._backoff:.0f}s", error=True)
+                self._safe_close(client)
+                if self._stop.wait(self._backoff):
                     break
-                backoff = min(backoff * 2, self._deps.backoff_max)
+                self._backoff = min(self._backoff * 2, self._deps.backoff_max)
                 continue
             self._safe_close(client)
 
@@ -168,8 +172,16 @@ class DoorbellThread:
     def _idle_loop(self, client):
         # 切断中に届いた分を拾うため、接続のたびに一度転送を走らせる
         self._forward()
+        has_capability = getattr(client, "has_capability", None)
+        if has_capability is not None and not has_capability("IDLE"):
+            raise _IdleUnsupported()
         while not self._stop.is_set():
-            client.idle()
+            try:
+                client.idle()
+            except _capability_error() as e:
+                raise _IdleUnsupported() from e
+            # ログインだけ通って IDLE で落ちる接続が 30 秒ごとに再接続しないよう、ここで初めて backoff を戻す。
+            self._backoff = self._deps.backoff_initial
             got_mail = False
             try:
                 deadline = time.monotonic() + self._deps.idle_reissue
@@ -202,6 +214,16 @@ class DoorbellThread:
                 client.shutdown()
             except Exception:
                 pass
+
+
+class _IdleUnsupported(Exception):
+    pass
+
+
+def _capability_error():
+    from imapclient.exceptions import CapabilityError
+
+    return CapabilityError
 
 
 def _has_exists(responses) -> bool:
