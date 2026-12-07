@@ -52,6 +52,7 @@ python3 -m venv .venv
 echo "=== 7. Create .env (only if missing) ==="
 if [ ! -f "$APP_DIR/.env" ]; then
     SESSION_SECRET="$(python3 -c 'import secrets; print(secrets.token_urlsafe(48))')"
+    ( umask 077
     cat > "$APP_DIR/.env" <<ENVEOF
 # Google OAuth (web login). Redirect URI = https://<this-host>.<tailnet>.ts.net/auth/callback
 GOOGLE_OIDC_CLIENT_ID=your-google-client-id
@@ -69,12 +70,14 @@ BIZTOGMAIL_GCP_PROJECT=
 
 # No DATABASE_URL on purpose: SQLite at $APP_DIR/state.db
 ENVEOF
+    )
     echo ">>> .env created at $APP_DIR/.env - fill in the OAuth values"
 fi
 
 echo "=== 8. Permissions and backup directory ==="
 mkdir -p "$BACKUP_DIR"
 chown -R "$APP_USER:$APP_USER" "$APP_DIR" "$BACKUP_DIR"
+chmod 750 "$APP_DIR"
 chmod 600 "$APP_DIR/.env"
 chmod 750 "$BACKUP_DIR"
 

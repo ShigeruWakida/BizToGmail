@@ -7,6 +7,7 @@ Wants=network-online.target
 Type=simple
 User=biztogmail
 Group=biztogmail
+UMask=0077
 WorkingDirectory=/opt/biztogmail
 EnvironmentFile=/opt/biztogmail/.env
 Environment=PYTHONUNBUFFERED=1
