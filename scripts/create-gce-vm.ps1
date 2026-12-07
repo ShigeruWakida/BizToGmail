@@ -19,7 +19,6 @@ gcloud compute instances create $Name `
     --image-project debian-cloud `
     --boot-disk-size 30GB `
     --boot-disk-type pd-standard `
-    --network-interface network-tier=STANDARD `
     --tags biztogmail
 
 # Optional hardening: drop the default public SSH/RDP/ICMP rules (they exist only if the default network does).
