@@ -13,10 +13,12 @@ from biztogmail_web.app import app
 
 
 class FakeFlow:
-    def __init__(self, refresh_token="refresh-1"):
+    def __init__(self, refresh_token="refresh-1", granted="https://www.googleapis.com/auth/gmail.modify openid"):
+        # credentials.scopes は要求したスコープ。実際に許可されたものは token 応答の scope。
         self.credentials = SimpleNamespace(
             token="access", refresh_token=refresh_token, scopes=["https://www.googleapis.com/auth/gmail.modify"]
         )
+        self.oauth2session = SimpleNamespace(token={"scope": granted})
         self.code_verifier = None
 
     def authorization_url(self, **kwargs):
@@ -63,9 +65,9 @@ class GmailWebTests(unittest.TestCase):
         self.assertEqual(flow.kwargs["access_type"], "offline")
         self.assertEqual(flow.kwargs["prompt"], "consent")
 
-    def _run_connect_then_callback(self, userinfo_email, refresh_token="refresh-1"):
+    def _run_connect_then_callback(self, userinfo_email, refresh_token="refresh-1", granted=None):
         # 実際のセッションで connect -> callback を通す。ログイン状態は session に直接入れる。
-        flow = FakeFlow(refresh_token)
+        flow = FakeFlow(refresh_token) if granted is None else FakeFlow(refresh_token, granted)
         import biztogmail_web.app as web
         with patch.object(web, "require_google_user", return_value=self.user), \
                 patch.object(web, "build_google_flow", return_value=flow), \
@@ -94,6 +96,23 @@ class GmailWebTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 400)
         self.assertIsNone(self.stored("signed-in@gmail.com"))
+
+    def test_callback_without_gmail_modify_grant_stores_nothing(self):
+        response = self._run_connect_then_callback("signed-in@gmail.com", granted="openid email")
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIsNone(self.stored("signed-in@gmail.com"))
+
+    def test_status_requires_gmail_modify_in_stored_scopes(self):
+        con = connect()
+        relay_state.save_credentials(con, "signed-in@gmail.com", "t", "openid email")
+        con.close()
+        with patch("biztogmail_web.app.require_google_user", return_value=self.user):
+            self.assertFalse(self.client.get("/gmail/status").json()["connected"])
+            con = connect()
+            relay_state.save_credentials(con, "signed-in@gmail.com", "t", "openid https://www.googleapis.com/auth/gmail.modify")
+            con.close()
+            self.assertTrue(self.client.get("/gmail/status").json()["connected"])
 
 
 if __name__ == "__main__":

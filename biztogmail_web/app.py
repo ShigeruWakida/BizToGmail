@@ -85,6 +85,20 @@ async def auth_callback(request: Request):
     return RedirectResponse(url="/")
 
 
+GMAIL_MODIFY_SCOPE = "https://www.googleapis.com/auth/gmail.modify"
+
+
+def _granted_scopes(flow) -> list[str]:
+    """要求したスコープではなく、トークン応答で実際に許可されたスコープ。"""
+    token = getattr(getattr(flow, "oauth2session", None), "token", None) or {}
+    granted = token.get("scope") if hasattr(token, "get") else None
+    if granted is None:
+        granted = getattr(flow.credentials, "granted_scopes", None)
+    if isinstance(granted, str):
+        granted = granted.split()
+    return list(granted or [])
+
+
 def _finish_gmail_connect(request: Request, flow, userinfo: dict):
     request.session.pop("google_oauth_state", None)
     request.session.pop("google_oauth_code_verifier", None)
@@ -95,9 +109,13 @@ def _finish_gmail_connect(request: Request, flow, userinfo: dict):
     refresh_token = flow.credentials.refresh_token
     if not refresh_token:
         raise HTTPException(status_code=400, detail="refresh token を取得できませんでした。もう一度お試しください")
+    scopes = _granted_scopes(flow)
+    # 同意画面でチェックを外されると gmail.modify が付かないことがある。付いていなければ保存しない。
+    if GMAIL_MODIFY_SCOPE not in scopes:
+        raise HTTPException(status_code=400, detail="Gmail の権限 (gmail.modify) が許可されませんでした。同意画面で Gmail へのアクセスを許可してやり直してください")
     con = connect()
     try:
-        relay_state.save_credentials(con, session_user["email"], refresh_token, " ".join(flow.credentials.scopes or []))
+        relay_state.save_credentials(con, session_user["email"], refresh_token, " ".join(scopes))
     finally:
         con.close()
     return RedirectResponse(url="/?gmail=connected")
@@ -127,7 +145,8 @@ def gmail_status(request: Request):
         credentials = relay_state.get_credentials(con, user["email"])
     finally:
         con.close()
-    return {"connected": credentials is not None}
+    scopes = (credentials or {}).get("scopes") or ""
+    return {"connected": GMAIL_MODIFY_SCOPE in scopes.split()}
 
 
 @app.get("/auth/logout")
