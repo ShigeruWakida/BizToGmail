@@ -1,0 +1,8 @@
+[Unit]
+Description=BizToGmail SQLite backup
+
+[Service]
+Type=oneshot
+User=biztogmail
+Group=biztogmail
+ExecStart=/opt/biztogmail/scripts/backup-state-db.sh

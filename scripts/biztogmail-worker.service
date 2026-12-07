@@ -1,0 +1,18 @@
+[Unit]
+Description=BizToGmail Worker (IMAP IDLE, sweep, send relay)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=biztogmail
+Group=biztogmail
+WorkingDirectory=/opt/biztogmail
+EnvironmentFile=/opt/biztogmail/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=/opt/biztogmail/.venv/bin/python biztogmail.py worker
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target
