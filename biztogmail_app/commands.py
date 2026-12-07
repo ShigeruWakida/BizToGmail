@@ -56,3 +56,9 @@ def cmd_scheduler(args, logger: RunLogger):
     except RuntimeError as e:
         print(str(e))
         logger.append(str(e), error=True)
+
+
+def cmd_worker(args, logger: RunLogger):
+    from .worker import run_worker
+
+    run_worker(logger=logger)

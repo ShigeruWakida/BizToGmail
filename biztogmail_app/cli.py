@@ -1,6 +1,6 @@
 import argparse
 
-from .commands import cmd_run, cmd_scheduler
+from .commands import cmd_run, cmd_scheduler, cmd_worker
 from .logging_utils import RunLogger
 
 
@@ -33,6 +33,9 @@ def build_parser():
     p_scheduler.add_argument("--interval-seconds", type=int, default=60)
     p_scheduler.add_argument("--once", action="store_true", help="Run one scheduler tick and exit")
     p_scheduler.set_defaults(handler=cmd_scheduler)
+
+    p_worker = sub.add_parser("worker", help="Run the always-on worker (IMAP IDLE, sweep, send relay)")
+    p_worker.set_defaults(handler=cmd_worker)
     return parser
 
 

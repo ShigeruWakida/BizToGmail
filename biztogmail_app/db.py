@@ -4,7 +4,7 @@ import os
 import ssl
 from pathlib import Path
 
-from sqlalchemy import Column, Integer, MetaData, String, Table, Text, create_engine, inspect, text
+from sqlalchemy import Column, Integer, MetaData, String, Table, Text, create_engine, event, inspect, text
 from sqlalchemy.engine import Connection, Engine
 from sqlalchemy.pool import NullPool
 
@@ -63,6 +63,34 @@ account_execution_locks_table = Table(
 )
 
 
+gmail_credentials_table = Table(
+    "gmail_credentials",
+    metadata,
+    Column("gmail_user", Text, primary_key=True),
+    Column("refresh_token", Text, nullable=False),
+    Column("scopes", Text),
+    Column("updated_at", Text, nullable=False),
+)
+
+# Gmail は下書きを保存し直すたびに message id を振り直すので、1 行 = 下書きの 1 版。
+# state の遷移は .audit/realtime-relay.md の状態機械を参照（送信は高々 1 回）。
+outbound_drafts_table = Table(
+    "outbound_drafts",
+    metadata,
+    Column("draft_message_id", Text, primary_key=True),
+    Column("draft_id", Text, nullable=False),
+    Column("gmail_user", Text, nullable=False),
+    Column("account_id", Integer, nullable=False),
+    Column("state", String(16), nullable=False),
+    Column("attempts", Integer, nullable=False, server_default="0"),
+    Column("error", Text),
+    Column("message_id_header", Text),
+    Column("gmail_sent_id", Text),
+    Column("created_at", Text, nullable=False),
+    Column("updated_at", Text, nullable=False),
+)
+
+
 _ENGINE: Engine | None = None
 
 
@@ -86,6 +114,7 @@ def get_engine() -> Engine:
         if url.startswith("sqlite:"):
             connect_args = {"check_same_thread": False}
             _ENGINE = create_engine(url, future=True, connect_args=connect_args)
+            event.listen(_ENGINE, "connect", _sqlite_on_connect)
         elif _needs_ssl(url):
             # Neon free tier auto-suspends after 5 min inactivity, which kills
             # idle pooled connections. NullPool opens a fresh connection per
@@ -100,6 +129,14 @@ def get_engine() -> Engine:
         else:
             _ENGINE = create_engine(url, future=True, poolclass=NullPool)
     return _ENGINE
+
+
+def _sqlite_on_connect(dbapi_connection, _record):
+    # Web と worker の複数スレッドが同時に書くため、WAL と待ち時間を設定する。
+    cursor = dbapi_connection.cursor()
+    cursor.execute("PRAGMA journal_mode=WAL")
+    cursor.execute("PRAGMA busy_timeout=30000")
+    cursor.close()
 
 
 def reset_engine():
