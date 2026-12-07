@@ -11,9 +11,10 @@ from biztogmail_app.settings import get_google_redirect_uri, get_google_web_clie
 
 
 GOOGLE_SCOPES = ["openid", "email", "profile"]
+GMAIL_CONNECT_SCOPES = [*GOOGLE_SCOPES, "https://www.googleapis.com/auth/gmail.modify"]
 
 
-def build_google_flow(*, state: str | None = None, redirect_uri: str | None = None) -> Flow:
+def build_google_flow(*, state: str | None = None, redirect_uri: str | None = None, scopes: list[str] | None = None) -> Flow:
     client_config = get_google_web_client_config()
     if not client_config:
         raise HTTPException(status_code=500, detail="Google OIDC is not configured")
@@ -21,7 +22,7 @@ def build_google_flow(*, state: str | None = None, redirect_uri: str | None = No
     os.environ.setdefault("OAUTHLIB_RELAX_TOKEN_SCOPE", "1")
     flow = Flow.from_client_config(
         client_config,
-        scopes=GOOGLE_SCOPES,
+        scopes=scopes or GOOGLE_SCOPES,
         state=state,
     )
     flow.redirect_uri = resolved_redirect_uri

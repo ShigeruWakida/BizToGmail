@@ -6,13 +6,15 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
 from biztogmail_app.accounts import create_saved_account, delete_saved_account, get_saved_account, list_due_accounts, list_saved_accounts, update_saved_account
+from biztogmail_app import relay_state
+from biztogmail_app.db import connect
 from biztogmail_app.logging_utils import RunLogger
 from biztogmail_app.locks import FileLock
 from biztogmail_app.scheduler import AccountExecutionLockedError, run_account_now
 from biztogmail_app.settings import get_scheduler_token, get_session_secret
 from biztogmail_app.secrets import build_smtp_secret_ref, build_source_secret_ref, store_secret_value
 from biztogmail_app.workflows import run_smtp_forward_workflow
-from .auth import build_google_flow, fetch_google_userinfo, get_google_user, require_google_user
+from .auth import GMAIL_CONNECT_SCOPES, build_google_flow, fetch_google_userinfo, get_google_user, require_google_user
 from .schemas import AccountCreate, AccountResponse, AccountUpdate, RunRequest, SchedulerRunResult, WorkflowResponse
 
 
@@ -47,6 +49,7 @@ def auth_session(request: Request):
 
 @app.get("/auth/login")
 async def auth_login(request: Request):
+    request.session.pop("gmail_connect", None)
     flow = build_google_flow()
     authorization_url, state = flow.authorization_url(
         access_type="offline",
@@ -70,6 +73,8 @@ async def auth_callback(request: Request):
         flow.code_verifier = code_verifier
     flow.fetch_token(authorization_response=_external_request_url(request))
     user = fetch_google_userinfo(flow.credentials.token)
+    if request.session.pop("gmail_connect", False):
+        return _finish_gmail_connect(request, flow, user)
     request.session["google_user"] = {
         "email": user["email"],
         "name": user.get("name"),
@@ -78,6 +83,51 @@ async def auth_callback(request: Request):
     request.session.pop("google_oauth_state", None)
     request.session.pop("google_oauth_code_verifier", None)
     return RedirectResponse(url="/")
+
+
+def _finish_gmail_connect(request: Request, flow, userinfo: dict):
+    request.session.pop("google_oauth_state", None)
+    request.session.pop("google_oauth_code_verifier", None)
+    session_user = get_google_user(request)
+    # 別の Google アカウントで同意された refresh token を、ログイン中のユーザーに結び付けない。
+    if session_user is None or userinfo.get("email") != session_user["email"]:
+        raise HTTPException(status_code=403, detail="ログイン中の Google アカウントと同意したアカウントが違います")
+    refresh_token = flow.credentials.refresh_token
+    if not refresh_token:
+        raise HTTPException(status_code=400, detail="refresh token を取得できませんでした。もう一度お試しください")
+    con = connect()
+    try:
+        relay_state.save_credentials(con, session_user["email"], refresh_token, " ".join(flow.credentials.scopes or []))
+    finally:
+        con.close()
+    return RedirectResponse(url="/?gmail=connected")
+
+
+@app.get("/gmail/connect")
+async def gmail_connect(request: Request):
+    require_google_user(request)
+    flow = build_google_flow(scopes=GMAIL_CONNECT_SCOPES)
+    authorization_url, state = flow.authorization_url(
+        access_type="offline",
+        include_granted_scopes="true",
+        prompt="consent",
+    )
+    request.session["google_oauth_state"] = state
+    request.session["gmail_connect"] = True
+    if getattr(flow, "code_verifier", None):
+        request.session["google_oauth_code_verifier"] = flow.code_verifier
+    return RedirectResponse(url=authorization_url)
+
+
+@app.get("/gmail/status")
+def gmail_status(request: Request):
+    user = require_google_user(request)
+    con = connect()
+    try:
+        credentials = relay_state.get_credentials(con, user["email"])
+    finally:
+        con.close()
+    return {"connected": credentials is not None}
 
 
 @app.get("/auth/logout")

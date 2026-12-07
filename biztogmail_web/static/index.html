@@ -372,6 +372,17 @@
       </div>
     </div>
     <div class="workspace">
+      <div class="sidebar-box" id="gmailBox" style="margin-bottom: 18px; display: none;">
+        <div class="sidebar-head">Gmail 送信連携</div>
+        <div class="sidebar-body">
+          <div class="inline-row">
+            <div class="auth-text" id="gmailStatus">状態を確認しています...</div>
+            <button class="button" id="gmailConnectBtn" type="button">Gmail と連携する</button>
+          </div>
+          <div class="hint">下書きにラベル「社用送信/アカウントのアドレス」を付けると、会社の SMTP から送信します。</div>
+        </div>
+      </div>
+
       <section id="editorPane">
         <div class="account-title">
           <div class="account-title-text" id="accountTitle">メール アドレス: 未設定</div>
@@ -893,6 +904,9 @@
     emailBox.addEventListener("input", syncIdentityFields);
     sourceProtocolBox.addEventListener("change", syncSourceDefaults);
     document.getElementById("disableDeleteAfterDays").addEventListener("change", syncDeleteAfterDaysState);
+    document.getElementById("gmailConnectBtn").addEventListener("click", () => {
+      window.location.href = "/gmail/connect";
+    });
     document.getElementById("loginBtn").addEventListener("click", () => {
       window.location.href = "/auth/login";
     });
@@ -922,11 +936,24 @@
       }
     }
 
+    async function loadGmailStatus() {
+      const box = document.getElementById("gmailBox");
+      try {
+        const status = await apiFetch("/gmail/status");
+        box.style.display = "";
+        document.getElementById("gmailStatus").textContent = status.connected ? "連携済み" : "未連携";
+        document.getElementById("gmailConnectBtn").textContent = status.connected ? "再連携する" : "Gmail と連携する";
+      } catch (err) {
+        box.style.display = "none";
+      }
+    }
+
     syncIdentityFields();
     syncSourceDefaults();
     syncDeleteAfterDaysState();
     loadSession().then((authenticated) => {
       if (authenticated) {
+        loadGmailStatus();
         loadAccounts();
       } else {
         accountsBox.innerHTML = "<div class=\"account-card\">Google ログイン後にアカウントを表示します。</div>";
