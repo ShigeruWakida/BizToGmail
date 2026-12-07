@@ -4,9 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-BizToGmail forwards company email (POP3/IMAP) to Gmail via SMTP. It runs on Cloud Run with a FastAPI web UI that requires Google OAuth login. The logged-in user's Gmail address is automatically used as the forwarding destination.
+BizToGmail forwards company email (POP3/IMAP) to Gmail via SMTP and relays mail written in Gmail out through the company SMTP. A FastAPI web UI requires Google OAuth login; the logged-in user's Gmail address is the forwarding destination.
 
-Cloud stack: Cloud Run, Cloud Scheduler, Neon (PostgreSQL).
+Target stack (after cutover): one always-on GCE e2-micro (us-west1) running SQLite, `python biztogmail.py worker` (IMAP IDLE + sweep + Gmail send relay) and the web UI, reachable only over Tailscale. Legacy stack (until cutover): Cloud Run, Cloud Scheduler, Neon (PostgreSQL). Cutover steps: OPERATIONS.md.
 
 ## Commands
 
@@ -58,12 +58,13 @@ python biztogmail.py scheduler --once
 
 - Passwords are stored directly in the DB (`pop_password`, `smtp_password` columns). Secret Manager (`gcp:` refs) is also supported but not used in the current production environment
 - `BIZTOGMAIL_GCP_PROJECT` を空文字に設定すると Secret Manager を無効化し、パスワードを DB に直接保存する
-- The `/scheduler/tick` endpoint is called every 5 minutes by Cloud Scheduler (authenticated via `X-Scheduler-Token` header); it processes only accounts whose `next_check_at` is due
-- Effective check interval per account is `max(scheduler_interval, account.check_interval_minutes)` — setting an account's interval shorter than the Cloud Scheduler interval has no effect
+- (Legacy Cloud Run model) The `/scheduler/tick` endpoint is called by Cloud Scheduler (authenticated via `X-Scheduler-Token` header); it processes only accounts whose `next_check_at` is due
+- (Legacy) Effective check interval per account is `max(scheduler_interval, account.check_interval_minutes)` — setting an account's interval shorter than the Cloud Scheduler interval has no effect
 - Account execution uses DB-row-level locking to prevent concurrent runs of the same account
 - Message dedup keys are protocol-aware **and account-namespaced**: `imap:acct<id>:<folder>:<uid>` or `pop3:acct<id>:<uidl>` (ad-hoc CLI/Web runs with no saved account fall back to the legacy `imap:<folder>:<uid>` / `pop3:<uidl>`). The account prefix is required because IMAP UID / POP3 UIDL are numbered per-mailbox: without it, multiple accounts on the same server share one `imap:INBOX:<uid>` namespace and one account's mail gets silently dropped as a "duplicate" once its UID counter reaches a range another account already imported (see `_source_message_key` in `workflows.py`)
 - Dedup checks are batched: `state.uidls_seen()` does a single `WHERE uidl IN (...)` query (chunked at 1000) rather than one query per message. Required for accounts with thousands of IMAP messages
-- DB supports both PostgreSQL (production via `DATABASE_URL`) and SQLite (local dev via `state.db`)
+- DB supports both PostgreSQL (legacy production via `DATABASE_URL`) and SQLite (`state.db`; production after cutover). `scripts/migrate_to_sqlite.py` copies Neon into SQLite and verifies row counts
+- The worker (`worker.py`) runs three threads: sweep (`run_due_accounts` every 60 s), an IMAP IDLE doorbell per IMAP account, and the Gmail send relay. `run_account_now` keeps the DB row lock so sweep and doorbell never forward the same account concurrently
 - `db.py` includes inline migrations for schema evolution (ALTER TABLE additions)
 - `db.py` automatically enables SSL for pg8000 connections to external PostgreSQL (e.g. Neon), but not for Cloud SQL unix socket connections
 - For non-SQLite DB connections, `db.py` uses `NullPool` (no connection pooling — a fresh connection per request). Neon free tier auto-suspends after 5 min of inactivity and kills idle pooled connections; reusing a dead pooled connection caused intermittent 500s on `/scheduler/tick` even with `pool_pre_ping`. NullPool eliminates stale-connection reuse entirely
@@ -78,14 +79,28 @@ python biztogmail.py scheduler --once
 
 ## Production Environment
 
+### Target: GCE VM (after cutover; see OPERATIONS.md cutover runbook)
+- **VM**: e2-micro, us-west1 (free tier), Debian 12, ephemeral external IP for outbound only, no public inbound ports. Created by `scripts/create-gce-vm.ps1`, provisioned by `scripts/setup-gce.sh`
+- **Processes** (systemd): `biztogmail.service` (uvicorn on 127.0.0.1:8080) and `biztogmail-worker.service` (`python biztogmail.py worker`, `Restart=always`). There is no scheduler timer; the worker's sweep replaces Cloud Scheduler
+- **Access**: Tailscale only. `tailscale serve --bg 8080` gives HTTPS at `https://<host>.<tailnet>.ts.net`; that hostname is the Google OAuth redirect URI base. No nginx/certbot
+- **DB**: SQLite `/opt/biztogmail/state.db` (no `DATABASE_URL`). It holds the dedup memory, so `biztogmail-backup.timer` runs a daily `sqlite3 .backup` into `/var/backups/biztogmail` (14-day retention)
+- **Config**: `/opt/biztogmail/.env` with `BIZTOGMAIL_LOG_STDOUT=1` (logs in journald), empty `BIZTOGMAIL_GCP_PROJECT`, OAuth and session secrets
+- **Deploy an update**: `sudo bash /opt/biztogmail/scripts/setup-gce.sh` (pulls, reinstalls deps), then `sudo systemctl restart biztogmail biztogmail-worker`
+- **GCP Project**: `biztogmail` (ID: `29155682529`)
+
+### Legacy: Cloud Run (until cutover is done and verified)
 - **Cloud Run**: asia-northeast1, URL: `https://biztogmail-29155682529.asia-northeast1.run.app/`
 - **DB**: Neon PostgreSQL (Singapore). 接続情報は Cloud Run の環境変数 `DATABASE_URL` に直接設定
-- **Cloud Scheduler**: 5分間隔で `/scheduler/tick` を POST
+- **Cloud Scheduler**: `biztogmail-tick` / `biztogmail-tick-off` (asia-northeast1) が `/scheduler/tick` を POST
 - **認証情報**: Secret Manager は使わず、すべて Cloud Run の環境変数に直接設定 (`BIZTOGMAIL_SESSION_SECRET`, `BIZTOGMAIL_SCHEDULER_TOKEN`, `GOOGLE_OIDC_CLIENT_SECRET` 等)
 - **GCP Project**: `biztogmail` (ID: `29155682529`)
 
 ## Deployment
 
+### GCE (target)
+Run `scripts/create-gce-vm.ps1` once, then `scripts/setup-gce.sh` on the VM. Use `BIZTOGMAIL_BRANCH=<branch>` until the relay branch is on `main`. Do not run the VM worker and the Cloud Scheduler jobs at the same time (double forwarding).
+
+### Cloud Run (legacy)
 ```powershell
 # 1. コンテナビルド (プロジェクトルートで実行)
 gcloud builds submit --tag gcr.io/biztogmail/biztogmail --project=biztogmail
