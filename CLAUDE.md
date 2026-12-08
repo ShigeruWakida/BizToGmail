@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 BizToGmail forwards company email (POP3/IMAP) to Gmail via SMTP and relays mail written in Gmail out through the company SMTP. A FastAPI web UI requires Google OAuth login; the logged-in user's Gmail address is the forwarding destination.
 
-Target stack (after cutover): one always-on GCE e2-micro (us-west1) running SQLite, `python biztogmail.py worker` (IMAP IDLE + sweep + Gmail send relay) and the web UI, reachable only over Tailscale. Legacy stack (until cutover): Cloud Run, Cloud Scheduler, Neon (PostgreSQL). Cutover steps: OPERATIONS.md.
+Production stack (since the 2026-12-08 cutover): one always-on Ubuntu 24.04 desktop PC on the office LAN running SQLite, `python biztogmail.py worker` (IMAP IDLE + sweep + Gmail send relay) and the web UI, reachable only over Tailscale. Legacy stack (Cloud Run, Cloud Scheduler, Neon) is paused and kept only for rollback until it is deleted. Cutover steps: OPERATIONS.md.
 
 ## Commands
 
@@ -79,8 +79,9 @@ python biztogmail.py scheduler --once
 
 ## Production Environment
 
-### Target: GCE VM (after cutover; see OPERATIONS.md cutover runbook)
-- **VM**: e2-micro, us-west1 (free tier), Debian 12, ephemeral external IP for outbound only, no public inbound ports. Created by `scripts/create-gce-vm.ps1`, provisioned by `scripts/setup-gce.sh`
+### Production: office Ubuntu PC (since 2026-12-08)
+- **Host**: Ubuntu 24.04 desktop PC on the office LAN, outbound connections only, no inbound ports opened. Provisioned by `scripts/setup-gce.sh` (the name is historical; the script is generic Debian/Ubuntu). Sleep is disabled (`systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target`) because a sleeping desktop stops the worker
+- **Why not a cloud VM**: Xserver rejects SMTP AUTH from overseas IPs (`554 5.7.1 Client host rejected: Access denied`, its "SMTP認証の国外アクセス制限"). A GCE VM in us-west1 could use IMAP but not SMTP, so forwarding and the send relay both failed there. Any new host must pass an SMTP login + RCPT probe from that host before cutover
 - **Processes** (systemd): `biztogmail.service` (uvicorn on 127.0.0.1:8080) and `biztogmail-worker.service` (`python biztogmail.py worker`, `Restart=always`). There is no scheduler timer; the worker's sweep replaces Cloud Scheduler
 - **Access**: Tailscale only. `tailscale serve --bg 8080` gives HTTPS at `https://<host>.<tailnet>.ts.net`; that hostname is the Google OAuth redirect URI base. No nginx/certbot
 - **DB**: SQLite `/opt/biztogmail/state.db` (no `DATABASE_URL`). It holds the dedup memory, so `biztogmail-backup.timer` runs a daily `sqlite3 .backup` into `/var/backups/biztogmail` (14-day retention)
@@ -88,7 +89,8 @@ python biztogmail.py scheduler --once
 - **Deploy an update**: `sudo bash /opt/biztogmail/scripts/setup-gce.sh` (pulls, reinstalls deps), then `sudo systemctl restart biztogmail biztogmail-worker`
 - **GCP Project**: `biztogmail` (ID: `29155682529`)
 
-### Legacy: Cloud Run (until cutover is done and verified)
+### Legacy: Cloud Run (paused since 2026-12-08; rollback only, delete after a few stable days)
+- Both Cloud Scheduler jobs are PAUSED. Neon stopped receiving updates at the cutover, so resuming them re-forwards mail the Ubuntu host already forwarded
 - **Cloud Run**: asia-northeast1, URL: `https://biztogmail-29155682529.asia-northeast1.run.app/`
 - **DB**: Neon PostgreSQL (Singapore). 接続情報は Cloud Run の環境変数 `DATABASE_URL` に直接設定
 - **Cloud Scheduler**: `biztogmail-tick` / `biztogmail-tick-off` (asia-northeast1) が `/scheduler/tick` を POST
@@ -97,8 +99,8 @@ python biztogmail.py scheduler --once
 
 ## Deployment
 
-### GCE (target)
-Run `scripts/create-gce-vm.ps1` once, then `scripts/setup-gce.sh` on the VM. Use `BIZTOGMAIL_BRANCH=<branch>` until the relay branch is on `main`. Do not run the VM worker and the Cloud Scheduler jobs at the same time (double forwarding).
+### Office Ubuntu PC (production)
+New host: run `scripts/setup-gce.sh` as root, then follow the OPERATIONS.md cutover runbook. Updates: `sudo bash /opt/biztogmail/scripts/setup-gce.sh`, then `sudo systemctl restart biztogmail biztogmail-worker`. Never run this worker and the Cloud Scheduler jobs at the same time (double forwarding). `scripts/create-gce-vm.ps1` is only for a GCE VM, which cannot send through Xserver (see above).
 
 ### Cloud Run (legacy)
 ```powershell
