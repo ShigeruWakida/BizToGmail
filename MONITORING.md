@@ -1,116 +1,63 @@
 # BizToGmail Monitoring
 
-最低限の監視対象と、先に作るべきアラート条件のメモです。
+本番（社内の常時起動 Linux ホスト、2026-12-08 から）の監視メモです。
+旧構成（Cloud Run・Cloud Scheduler）は 2026-12-18 に削除したので、Cloud Monitoring のアラートはもう使わない。
 
 ## 監視対象
-- Cloud Run `biztogmail`
-- Cloud Scheduler `biztogmail-tick`
-- Cloud SQL `biztogmail-db`
-- Secret Manager 参照失敗
-- Google OAuth ログイン失敗
+
+- `biztogmail-worker.service`（IMAP IDLE、sweep、Gmail 送信の中継）
+- `biztogmail.service`（Web UI）
+- `biztogmail-backup.timer`（`state.db` の毎日のバックアップ）
+- ホストそのもの（電源、ネットワーク、ディスク）
 
 ## まず見るべきシグナル
 
-### 1. Cloud Run エラー率
-見るもの:
-- `5xx` 応答
-- `POST /accounts/{id}/run`
-- `POST /scheduler/tick`
+ログはすべて journald に出る（`.env` の `BIZTOGMAIL_LOG_STDOUT=1`）。
 
-目安:
-- 5分で 1 回以上の継続的な `500`
-- `scheduler/tick` の `401` / `500`
+### 1. worker が動いているか
 
-### 2. Cloud Scheduler 失敗
-見るもの:
-- `biztogmail-tick` の最終実行状態
-- `status.code`
-
-危険な状態:
-- `state != ENABLED`
-- 実行失敗が連続
-- `401 Unauthorized`
-- `500 Internal Server Error`
-
-### 3. Cloud SQL 異常
-見るもの:
-- 接続失敗
-- CPU / メモリ / ストレージ逼迫
-- 自動バックアップ失敗
-
-ログ上の兆候:
-- DB connection error
-- timeout
-- authentication failed
-
-### 4. Secret Manager 異常
-見るもの:
-- `secretmanager.versions.access`
-- `Permission denied`
-- secret not found
-
-### 5. Google OAuth 異常
-見るもの:
-- `redirect_uri_mismatch`
-- `InvalidClientError`
-- `Missing OAuth state`
-
-## 推奨アラート
-
-### 優先度高
-- Cloud Run の `5xx` が連続したら通知
-- `POST /scheduler/tick` が `401` または `500` なら通知
-- Cloud Scheduler ジョブ失敗で通知
-- Cloud SQL インスタンス停止 / 接続失敗で通知
-
-### 優先度中
-- Google ログイン失敗が連続したら通知
-- Secret Manager アクセス失敗で通知
-- Cloud SQL バックアップ失敗で通知
-
-## 手動確認コマンド
-
-### Cloud Run ログ
-```powershell
-gcloud logging read "resource.type=cloud_run_revision AND resource.labels.service_name=biztogmail" --project biztogmail --limit 50 --format json
+```bash
+systemctl is-active biztogmail biztogmail-worker
+systemctl show -p NRestarts --value biztogmail-worker   # 自動の再起動の回数
 ```
 
-### scheduler/tick だけ確認
-```powershell
-gcloud logging read "resource.type=cloud_run_revision AND resource.labels.service_name=biztogmail AND textPayload:\"POST /scheduler/tick\"" --project biztogmail --limit 20 --format json
+### 2. 転送のエラー
+
+```bash
+journalctl -u biztogmail-worker --since today | grep -E "ERROR|errors=[1-9]"
 ```
 
-### Cloud Scheduler 状態
-```powershell
-gcloud scheduler jobs describe biztogmail-tick --location asia-northeast1
+- `smtp-forward done imported=N skipped=N errors=N` の `errors` が 0 でない → 転送の失敗
+- `scheduler failed account_id=...` → そのアカウントの処理が失敗した
+
+### 3. IMAP IDLE の接続
+
+- `imap-idle account_id=N connection failed ... retry in 30s` は、接続が切れて自動でつなぎ直している状態。
+  直後に `connected` が出ていれば問題ない。全アカウントで同時に起きるときは、メールサーバー側の保守や回線の一時的な不調のことが多い
+- `connected` に戻らずに失敗が続く → 回線、メールサーバー、パスワードの変更を疑う
+
+### 4. Gmail 送信の中継
+
+- `send-relay: sent draft=...` → 送信できた
+- `send-relay: gmail error ... Gmail 認証に失敗しました: ... Read timed out` → Google の認証サーバーとの一時的な通信の失敗。次の確認で回復するなら問題ない
+- 回復しない認証エラー（トークンの失効など）→ Web UI で「Gmail 送信連携」をやり直す
+- ラベル `社用送信/...` を付けた下書きが Gmail に残り続けている → 送信が止まっている
+
+### 5. バックアップ
+
+```bash
+systemctl list-timers biztogmail-backup.timer
+journalctl -u biztogmail-backup --since -2d | grep -E "Finished|Failed"
 ```
 
-### Cloud SQL 状態
-```powershell
-gcloud sql instances describe biztogmail-db --project biztogmail
-```
+## 止まったことに気づく方法
 
-## 雛形ファイル
-- [monitoring/cloud-run-5xx-policy.json](monitoring/cloud-run-5xx-policy.json)
-- [monitoring/scheduler-tick-log-policy.json](monitoring/scheduler-tick-log-policy.json)
+ホストごと止まると、ログには何も出ない。気づくための手段:
 
-## アラートポリシー作成
-```powershell
-.\scripts\create-alert-policies.ps1
-```
+- `BIZTOGMAIL_HEARTBEAT_URL` に外部の死活監視サービス（dead-man's switch）の URL を入れると、worker の sweep がそこに定期的にアクセスする。
+  アクセスが途絶えたら、そのサービスから通知させる（今は未設定）
+- 会社のアドレスに届いたはずのメールが Gmail に来ないことで気づく
 
-補足:
-- `gcloud alpha monitoring policies create` を使います
-- 通知先チャンネルは Google Cloud Console 側で先に作成しておくと運用しやすいです
-- この雛形はまず「気づく」ための最小構成です
+## 運用の手順
 
-## 監視導入の順番
-1. Cloud Scheduler の失敗通知
-2. Cloud Run の `5xx` 通知
-3. Cloud SQL の稼働 / バックアップ通知
-4. Google OAuth / Secret Manager 失敗のログベース通知
-
-## メモ
-- まずは Google Cloud Console のアラートポリシーで十分
-- 最初から細かく作りすぎず、`scheduler/tick` と Cloud Run `5xx` を先に押さえる
-- 監視は「気づけること」が目的なので、最初は少数の高信頼アラートに絞る
+障害時の一次切り分けとコマンドは [OPERATIONS.md](OPERATIONS.md) を参照。
