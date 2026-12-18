@@ -21,7 +21,7 @@
 - Cloud Run サービス `biztogmail`、Cloud Scheduler `biztogmail-tick` / `biztogmail-tick-off`
 - GCE VM `biztogmail-vm` (us-west1-b) と IAP 用ファイアウォール `allow-ssh-from-iap`
 - OAuth クライアントの Cloud Run の URI (今は tailnet の URI だけ)
-- Neon の最終データは SQLite に写して、リポジトリの外に保管した (パスワードを含む)。Neon のプロジェクトは Neon の管理画面から削除する
+- Neon の最終データは SQLite に写して、リポジトリの外に保管した (パスワードを含む) うえで、Neon のプロジェクトを削除した
 
 ## 残っているもの (任意)
 

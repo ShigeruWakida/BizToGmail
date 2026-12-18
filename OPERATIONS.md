@@ -106,4 +106,4 @@ sudo ls /var/backups/biztogmail
 ## 経緯
 
 - 2026-12-08: Cloud Run + Cloud Scheduler + Neon PostgreSQL から、社内の Ubuntu PC へ移行（Neon から `scripts/migrate_to_sqlite.py` で SQLite に移した）
-- 2026-12-18: 旧構成の Cloud Run、Cloud Scheduler、GCE VM（と IAP 用ファイアウォール）を削除し、OAuth クライアントから Cloud Run の URI を外した。Neon の最終データは SQLite に写して、リポジトリの外に保管した。Neon のプロジェクトは Neon の管理画面から削除する
+- 2026-12-18: 旧構成の Cloud Run、Cloud Scheduler、GCE VM（と IAP 用ファイアウォール）、Neon のプロジェクトを削除し、OAuth クライアントから Cloud Run の URI を外した。Neon の最終データは SQLite に写して、リポジトリの外に保管した

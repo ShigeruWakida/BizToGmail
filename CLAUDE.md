@@ -90,7 +90,7 @@ python biztogmail.py scheduler --once
 - **GCP Project**: `biztogmail` (ID: `29155682529`)
 
 ### Legacy: Cloud Run (removed 2026-12-18)
-- Cloud Run, Cloud Scheduler and the GCE VM were deleted on 2026-12-18; the OAuth client lists only the tailnet URIs. Neon's final data was archived as SQLite outside the repo; the Neon project itself is deleted from the Neon console. `/scheduler/tick`, `DATABASE_URL`/PostgreSQL support and `migrate_to_sqlite.py` remain in the code but nothing in production uses them
+- Cloud Run, Cloud Scheduler, the GCE VM and the Neon project were deleted on 2026-12-18; the OAuth client lists only the tailnet URIs. Neon's final data was archived as SQLite outside the repo. `/scheduler/tick`, `DATABASE_URL`/PostgreSQL support and `migrate_to_sqlite.py` remain in the code but nothing in production uses them
 
 ## Deployment
 
