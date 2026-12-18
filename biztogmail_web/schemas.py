@@ -84,11 +84,3 @@ class AccountResponse(AccountBase):
     next_check_at: str | None = None
     created_at: str
     updated_at: str
-
-
-class SchedulerRunResult(BaseModel):
-    account_id: int
-    email: str
-    status: str
-    summary: dict[str, int] | None = None
-    error: str | None = None

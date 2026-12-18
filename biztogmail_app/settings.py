@@ -30,10 +30,6 @@ def get_session_secret():
     return os.environ.get("BIZTOGMAIL_SESSION_SECRET") or "biztogmail-dev-session-secret"
 
 
-def get_scheduler_token():
-    return os.environ.get("BIZTOGMAIL_SCHEDULER_TOKEN")
-
-
 def get_google_client_id():
     return os.environ.get("GOOGLE_OIDC_CLIENT_ID") or os.environ.get("GOOGLE_CLIENT_ID")
 

@@ -109,9 +109,8 @@ Next steps:
      (HTTPS must be enabled for the tailnet in the Tailscale admin console.)
   2. Edit /opt/biztogmail/.env: OAuth client id/secret and
      GOOGLE_OIDC_REDIRECT_URI=https://<host>.<tailnet>.ts.net/auth/callback
-  3. Migrate the DB BEFORE starting the worker (see OPERATIONS.md cutover runbook):
-       sudo -u biztogmail /opt/biztogmail/.venv/bin/python /opt/biztogmail/scripts/migrate_to_sqlite.py \
-            --source "$NEON_URL" --target /opt/biztogmail/state.db
+  3. Moving from another host? Stop its worker and copy its state.db to
+     /opt/biztogmail/state.db BEFORE starting (OPERATIONS.md "別のホストへ移すとき").
   4. Start the services:
        sudo systemctl enable --now biztogmail.service biztogmail-worker.service
   5. Follow logs:

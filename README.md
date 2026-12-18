@@ -62,8 +62,6 @@ Web UI は Google ログイン必須で、**ログイン中の Google アカウ�
 └─ MONITORING.md        監視
 ```
 
-`monitoring/`、`scripts/*.ps1`（`create-gce-vm.ps1` を除く）は旧構成（Cloud Run）向けで、今は使っていない。
-
 ## 必要なもの
 
 - 常時起動できる Debian 系 Linux ホスト（会社の SMTP に認証して送れるネットワークにあること）
