@@ -5,17 +5,16 @@ from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.sessions import SessionMiddleware
 
-from biztogmail_app.accounts import create_saved_account, delete_saved_account, get_saved_account, list_due_accounts, list_saved_accounts, update_saved_account
+from biztogmail_app.accounts import create_saved_account, delete_saved_account, get_saved_account, list_saved_accounts, update_saved_account
 from biztogmail_app import relay_state
 from biztogmail_app.db import connect
 from biztogmail_app.logging_utils import RunLogger
-from biztogmail_app.locks import FileLock
 from biztogmail_app.scheduler import AccountExecutionLockedError, run_account_now
-from biztogmail_app.settings import get_scheduler_token, get_session_secret
+from biztogmail_app.settings import get_session_secret
 from biztogmail_app.secrets import build_smtp_secret_ref, build_source_secret_ref, store_secret_value
 from biztogmail_app.workflows import run_smtp_forward_workflow
 from .auth import GMAIL_CONNECT_SCOPES, build_google_flow, fetch_google_userinfo, get_google_user, require_google_user
-from .schemas import AccountCreate, AccountResponse, AccountUpdate, RunRequest, SchedulerRunResult, WorkflowResponse
+from .schemas import AccountCreate, AccountResponse, AccountUpdate, RunRequest, WorkflowResponse
 
 
 app = FastAPI(title="BizToGmail")
@@ -175,14 +174,6 @@ def _store_secret_or_raise(secret_ref: str, value: str, label: str):
         raise HTTPException(status_code=500, detail=f"{label} の Secret Manager 保存に失敗しました: {exc}") from exc
 
 
-def _is_scheduler_authorized(request: Request) -> bool:
-    configured = get_scheduler_token()
-    if not configured:
-        return False
-    provided = request.headers.get("X-Scheduler-Token")
-    return bool(provided) and provided == configured
-
-
 @app.get("/accounts", response_model=list[AccountResponse])
 def list_accounts(request: Request):
     user = require_google_user(request)
@@ -293,53 +284,6 @@ def run_account(account_id: int, request: Request):
     return WorkflowResponse(**result["result"])
 
 
-@app.post("/scheduler/tick", response_model=list[SchedulerRunResult])
-def scheduler_tick(request: Request):
-    scheduler_authorized = _is_scheduler_authorized(request)
-    user = None if scheduler_authorized else require_google_user(request)
-    lock = FileLock("scheduler-web-tick")
-    if not lock.acquire():
-        raise HTTPException(status_code=409, detail="Scheduler tick already running")
-    logger = RunLogger()
-    logger.setup("scheduler-web")
-    try:
-        results = []
-        due_accounts = list_due_accounts()
-        if user is not None:
-            due_accounts = _filter_accounts_for_user(due_accounts, user)
-        for account in due_accounts:
-            try:
-                results.append(run_account_now(account["id"], logger=logger))
-            except AccountExecutionLockedError as e:
-                logger.append(f"scheduler skipped locked account_id={account['id']} error={e}")
-                results.append({"account": account, "status": "locked", "error": str(e)})
-            except Exception as e:
-                logger.append(f"scheduler failed account_id={account['id']} error={e}", error=True)
-                results.append({"account": account, "error": str(e)})
-        payload = []
-        for item in results:
-            account = item["account"]
-            if "error" in item:
-                payload.append(
-                    SchedulerRunResult(
-                        account_id=account["id"],
-                        email=account["email"],
-                        status=item.get("status") or "error",
-                        error=item["error"],
-                    )
-                )
-            else:
-                payload.append(
-                    SchedulerRunResult(
-                        account_id=account["id"],
-                        email=account["email"],
-                        status="ok",
-                        summary=item["result"]["summary"],
-                    )
-                )
-        return payload
-    finally:
-        lock.release()
 @app.post("/run", response_model=WorkflowResponse)
 def run_import(request: RunRequest, http_request: Request):
     user = require_google_user(http_request)

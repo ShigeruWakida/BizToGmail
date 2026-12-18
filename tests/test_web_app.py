@@ -222,46 +222,6 @@ class WebAppTests(unittest.TestCase):
             enabled=True,
         )
 
-    def test_scheduler_tick_returns_payload(self):
-        due_account = {"id": 1, "email": "user@example.com", "destination_email": "signed-in@gmail.com"}
-        scheduler_result = {
-            "account": due_account,
-            "result": {"summary": {"imported": 1, "skipped": 0, "errors": 0}},
-        }
-        with patch("biztogmail_web.app.require_google_user", return_value=self.user), \
-             patch("biztogmail_web.app.list_due_accounts", return_value=[due_account]), \
-             patch("biztogmail_web.app.run_account_now", return_value=scheduler_result):
-            response = self.client.post("/scheduler/tick")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()[0]["status"], "ok")
-        self.assertEqual(response.json()[0]["summary"]["imported"], 1)
-
-    def test_scheduler_tick_accepts_scheduler_token_without_google_session(self):
-        due_account = {"id": 1, "email": "user@example.com", "destination_email": "signed-in@gmail.com"}
-        scheduler_result = {
-            "account": due_account,
-            "result": {"summary": {"imported": 1, "skipped": 0, "errors": 0}},
-        }
-        with patch("biztogmail_web.app.get_scheduler_token", return_value="scheduler-secret"), \
-             patch("biztogmail_web.app.list_due_accounts", return_value=[due_account]), \
-             patch("biztogmail_web.app.run_account_now", return_value=scheduler_result):
-            response = self.client.post("/scheduler/tick", headers={"X-Scheduler-Token": "scheduler-secret"})
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()[0]["status"], "ok")
-
-    def test_scheduler_tick_returns_locked_status_when_account_is_running(self):
-        due_account = {"id": 1, "email": "user@example.com", "destination_email": "signed-in@gmail.com"}
-        with patch("biztogmail_web.app.require_google_user", return_value=self.user), \
-             patch("biztogmail_web.app.list_due_accounts", return_value=[due_account]), \
-             patch("biztogmail_web.app.run_account_now", side_effect=RuntimeError("Account 1 is already running")), \
-             patch("biztogmail_web.app.AccountExecutionLockedError", RuntimeError):
-            response = self.client.post("/scheduler/tick")
-
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json()[0]["status"], "locked")
-
     def test_run_account_returns_409_when_account_is_running(self):
         account = {"id": 2, "email": "user@example.com", "destination_email": "signed-in@gmail.com"}
         with patch("biztogmail_web.app.require_google_user", return_value=self.user), \

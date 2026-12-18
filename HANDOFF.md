@@ -23,10 +23,10 @@
 - OAuth クライアントの Cloud Run の URI (今は tailnet の URI だけ)
 - Neon の最終データは SQLite に写して、リポジトリの外に保管した (パスワードを含む) うえで、Neon のプロジェクトを削除した
 
-## 残っているもの (任意)
+- Cloud Monitoring のアラートポリシー 2 つとその通知先、Container Registry (gcr.io) のイメージ
+- リポジトリから、`/scheduler/tick`、PostgreSQL 対応、`migrate_to_sqlite.py`、Dockerfile、`monitoring/`、Cloud Run・GCE 向けの `scripts/*.ps1` を削除
 
-- Cloud Monitoring のアラートポリシー (Cloud Run 5xx、scheduler tick failure) と、Container Registry のイメージ。旧構成向けで、今は使っていない
-- `monitoring/` と Cloud Run 向けの `scripts/*.ps1`、コードの `/scheduler/tick` と PostgreSQL 対応
+GCP プロジェクト `biztogmail` には、OAuth クライアント (本番のログインと Gmail 送信連携に使う) と、Cloud Build のバケット `biztogmail_cloudbuild` (古いビルドのソース、約 5.7 MB) が残っている
 
 ## 期限
 
