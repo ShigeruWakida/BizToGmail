@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 BizToGmail forwards company email (POP3/IMAP) to Gmail via SMTP and relays mail written in Gmail out through the company SMTP. A FastAPI web UI requires Google OAuth login; the logged-in user's Gmail address is the forwarding destination.
 
-Production stack (since the 2026-12-08 cutover): one always-on Ubuntu 24.04 desktop PC on the office LAN running SQLite, `python biztogmail.py worker` (IMAP IDLE + sweep + Gmail send relay) and the web UI, reachable only over Tailscale. Legacy stack (Cloud Run, Cloud Scheduler, Neon) is paused and kept only for rollback until it is deleted. Cutover steps: OPERATIONS.md.
+Production stack (since the 2026-12-08 cutover): one always-on Ubuntu 24.04 desktop PC on the office LAN running SQLite, `python biztogmail.py worker` (IMAP IDLE + sweep + Gmail send relay) and the web UI, reachable only over Tailscale. The legacy Cloud Run stack was removed on 2026-12-18. Operations: OPERATIONS.md.
 
 ## Commands
 
@@ -89,26 +89,12 @@ python biztogmail.py scheduler --once
 - **Deploy an update**: `sudo bash /opt/biztogmail/scripts/setup-gce.sh` (pulls, reinstalls deps), then `sudo systemctl restart biztogmail biztogmail-worker`
 - **GCP Project**: `biztogmail` (ID: `29155682529`)
 
-### Legacy: Cloud Run (paused since 2026-12-08; rollback only, delete after a few stable days)
-- Both Cloud Scheduler jobs are PAUSED. Neon stopped receiving updates at the cutover, so resuming them re-forwards mail the Ubuntu host already forwarded
-- **Cloud Run**: asia-northeast1, URL: `https://biztogmail-29155682529.asia-northeast1.run.app/`
-- **DB**: Neon PostgreSQL (Singapore). 接続情報は Cloud Run の環境変数 `DATABASE_URL` に直接設定
-- **Cloud Scheduler**: `biztogmail-tick` / `biztogmail-tick-off` (asia-northeast1) が `/scheduler/tick` を POST
-- **認証情報**: Secret Manager は使わず、すべて Cloud Run の環境変数に直接設定 (`BIZTOGMAIL_SESSION_SECRET`, `BIZTOGMAIL_SCHEDULER_TOKEN`, `GOOGLE_OIDC_CLIENT_SECRET` 等)
-- **GCP Project**: `biztogmail` (ID: `29155682529`)
+### Legacy: Cloud Run (removed 2026-12-18)
+- Cloud Run, Cloud Scheduler and the GCE VM were deleted on 2026-12-18; the OAuth client lists only the tailnet URIs. Neon's final data was archived as SQLite outside the repo; the Neon project itself is deleted from the Neon console. `/scheduler/tick`, `DATABASE_URL`/PostgreSQL support and `migrate_to_sqlite.py` remain in the code but nothing in production uses them
 
 ## Deployment
 
 ### Office Ubuntu PC (production)
-New host: run `scripts/setup-gce.sh` as root, then follow the OPERATIONS.md cutover runbook. Updates: `sudo bash /opt/biztogmail/scripts/setup-gce.sh`, then `sudo systemctl restart biztogmail biztogmail-worker`. Never run this worker and the Cloud Scheduler jobs at the same time (double forwarding). `scripts/create-gce-vm.ps1` is only for a GCE VM, which cannot send through Xserver (see above).
+New host: run `scripts/setup-gce.sh` as root, then follow "別のホストへ移すとき" in OPERATIONS.md (stop the old worker, copy `state.db`, then start the new one). Updates: `sudo bash /opt/biztogmail/scripts/setup-gce.sh`, then `sudo systemctl restart biztogmail biztogmail-worker`. Never run two workers against the same mailboxes at the same time (double forwarding). `scripts/create-gce-vm.ps1` is only for a GCE VM, which cannot send through Xserver (see above).
 
-### Cloud Run (legacy)
-```powershell
-# 1. コンテナビルド (プロジェクトルートで実行)
-gcloud builds submit --tag gcr.io/biztogmail/biztogmail --project=biztogmail
-
-# 2. デプロイ
-gcloud run deploy biztogmail --image gcr.io/biztogmail/biztogmail --region asia-northeast1 --project biztogmail
-```
-
-`scripts/deploy-cloud-run.ps1` は旧構成 (Cloud SQL + Secret Manager) 向けのため、現在は上記コマンドを直接使用する。
+`monitoring/` and the Cloud Run `scripts/*.ps1` (deploy, alert policies, ops check) are for the removed Cloud Run stack and are no longer used.
