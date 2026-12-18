@@ -22,11 +22,11 @@
 - GCE VM `biztogmail-vm` (us-west1-b) と IAP 用ファイアウォール `allow-ssh-from-iap`
 - OAuth クライアントの Cloud Run の URI (今は tailnet の URI だけ)
 - Neon の最終データは SQLite に写して、リポジトリの外に保管した (パスワードを含む) うえで、Neon のプロジェクトを削除した
-
 - Cloud Monitoring のアラートポリシー 2 つとその通知先、Container Registry (gcr.io) のイメージ
 - リポジトリから、`/scheduler/tick`、PostgreSQL 対応、`migrate_to_sqlite.py`、Dockerfile、`monitoring/`、Cloud Run・GCE 向けの `scripts/*.ps1` を削除
+- Cloud Build のバケット `biztogmail_cloudbuild` (古いビルドのソース)
 
-GCP プロジェクト `biztogmail` には、OAuth クライアント (本番のログインと Gmail 送信連携に使う) と、Cloud Build のバケット `biztogmail_cloudbuild` (古いビルドのソース、約 5.7 MB) が残っている
+GCP プロジェクト `biztogmail` に残っているのは、OAuth クライアント (本番のログインと Gmail 送信連携に使う) だけ
 
 ## 期限
 
