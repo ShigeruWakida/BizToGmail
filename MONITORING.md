@@ -52,11 +52,16 @@ journalctl -u biztogmail-backup --since -2d | grep -E "Finished|Failed"
 
 ## 止まったことに気づく方法
 
-ホストごと止まると、ログには何も出ない。気づくための手段:
+ホストごと止まると、ログには何も出ない。そのため、外部の死活監視サービス Healthchecks.io（https://healthchecks.io/）で見張っている（2026-12-18 から）。
 
-- `BIZTOGMAIL_HEARTBEAT_URL` に外部の死活監視サービス（dead-man's switch）の URL を入れると、worker の sweep がそこに定期的にアクセスする。
-  アクセスが途絶えたら、そのサービスから通知させる（今は未設定）
-- 会社のアドレスに届いたはずのメールが Gmail に来ないことで気づく
+- `/opt/biztogmail/.env` の `BIZTOGMAIL_HEARTBEAT_URL` に、Healthchecks.io の監視の項目「BizToGmail worker」の ping URL を入れてある。
+  worker の sweep が 60 秒ごとにそこへアクセスする
+- 項目の設定は、間隔（Period）2 分、猶予（Grace Time）10 分。最後のアクセスから約 12 分途絶えると、登録したメールアドレスに通知が届く。
+  復旧すると、復旧の通知も届く
+- 通知が来たら、PC の電源とネットワーク、`systemctl status biztogmail-worker` の順に確かめる
+- アクセスに失敗すると、worker のログに `heartbeat failed` が出る（転送の処理は続く）
+- PC を止めて作業するとき（OS の更新など）は、通知が来てもよいものとして扱うか、Healthchecks.io の画面で項目を一時停止（Pause）する
+- 会社のアドレスに届いたはずのメールが Gmail に来ないことでも気づける
 
 ## 運用の手順
 
